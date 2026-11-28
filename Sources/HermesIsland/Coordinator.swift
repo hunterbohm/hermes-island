@@ -19,11 +19,11 @@ import os
     let updater = Updater()
     /// The voice the island's waves follow: the agent's while it talks, yours otherwise.
     private var meter: VoiceMeter!
-    private var talk: Talk?
+    private var talk: Talk? { didSet { noteCallState() } }
     private let talkCards = TalkCardPanel()
     private let island = TalkIslandPanel()
     /// A call back ringing on the island, until it is answered, declined or missed.
-    private var ringing: RingingCall?
+    private var ringing: RingingCall? { didSet { noteCallState() } }
     /// The call back whose talk is under way, until the result is said or the talk ends.
     private var callInTalk: String?
     private var callObserver: (any NSObjectProtocol)?
@@ -40,9 +40,15 @@ import os
     var talkRunning: Bool { talk != nil }
     /// A talk is under way or a call back is ringing, so an update that quits the app must wait.
     var inCall: Bool { talk != nil || ringing != nil }
-    /// When a talk or call back was last seen under way, so an update waits a little after one ends.
-    private var lastCallSeen: Date?
-    var secondsSinceCall: TimeInterval? { lastCallSeen.map { Date.now.timeIntervalSince($0) } }
+    /// When the last talk or call back ended, so an update waits a little after one. Set the moment `talk` and `ringing`
+    /// are both empty, not at the next redraw.
+    private var lastCallEnded: Date?
+    private var wasInCall = false
+    var secondsSinceCall: TimeInterval? { lastCallEnded.map { Date.now.timeIntervalSince($0) } }
+
+    private func noteCallState() {
+        if inCall { wasInCall = true } else if wasInCall { wasInCall = false; lastCallEnded = .now }
+    }
 
     func start() {
         keyTap.onDoubleTap = { [unowned self] in toggleTalk() }
@@ -266,7 +272,6 @@ import os
     }
 
     private func render() {
-        if inCall { lastCallSeen = .now }
         let bar = talk?.bar ?? ringing?.bar
         meter.listen(talk != nil)
         island.show(bar)

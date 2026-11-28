@@ -118,7 +118,7 @@ import os
         switch UpdatePolicy.step(situation) {
         case .wait: return
         case .stage: await stage(offer)
-        case .install: await installAutomatically(offer)
+        case .install: await installAutomatically(offer, justLaunched: justLaunched)
         }
     }
 
@@ -160,14 +160,20 @@ import os
     }
 
     /// Installs the staged release because the policy says the app is out of the way. The attempt is written first, so a
-    /// release whose install does not take is not tried again for a day.
-    private func installAutomatically(_ feed: ReleaseFeed) async {
+    /// release whose install does not take is not tried again for a day. The policy is asked again at the last moment,
+    /// after the zip has been checked again, so a switch turned off, a talk, or typing during that wait stops the quit.
+    private func installAutomatically(_ feed: ReleaseFeed, justLaunched: Bool) async {
         writeAttempt(UpdateAttempt(version: feed.version, at: .now))
+        let stillAllowed: () -> Bool = { [self] in
+            UpdatePolicy.step(.init(automatic: automatic, offered: feed.version, staged: feed.version, attempt: nil,
+                                    inCall: inCall(), secondsSinceCall: secondsSinceCall(), secondsIdle: Self.secondsIdle(),
+                                    justLaunched: justLaunched)) == .install
+        }
         do {
-            try await install(feed, canQuit: { !self.inCall() }, thenQuit: quit)
+            try await install(feed, canQuit: stillAllowed, thenQuit: quit)
         } catch {
-            // A talk that began while the update was being checked is not a failure; try again once it is over.
-            if inCall() { defaults.removeObject(forKey: Self.attemptKey) }
+            // Stopped because the app was no longer out of the way: not a failure; try again when it is.
+            if !stillAllowed() { defaults.removeObject(forKey: Self.attemptKey) }
         }
     }
 
