@@ -30,7 +30,12 @@ import IslandCore
         let where_ = agent.map { $0.hostName.map { " on \($0)" } ?? " on this Mac" } ?? ""
         menu.addItem(disabled(agent.map { "Talking with \($0.name)\(where_)" } ?? "No agent set up"))
         if let updater = coordinator.updater, let offer = updater.offered {
-            menu.addItem(action("Update to \(offer.version.tag)…", #selector(installUpdate)))
+            let update = action("Update to \(offer.version.tag)…", #selector(installUpdate))
+            if updater.automatic {
+                update.subtitle = updater.staged?.version == offer.version ? "Downloaded. Installs when you're away"
+                    : "Installs by itself when you're away"
+            }
+            menu.addItem(update)
         }
         if !coordinator.accessibilityGranted {
             menu.addItem(action("Allow Accessibility to use Left Control…", #selector(openAccessibility)))
@@ -73,7 +78,7 @@ import IslandCore
             let check = action("Check for Updates…", #selector(checkForUpdates))
             check.isEnabled = !updater.busy
             menu.addItem(check)
-            let automatic = action("Check for Updates Automatically", #selector(toggleAutomaticUpdates))
+            let automatic = action("Install Updates Automatically", #selector(toggleAutomaticUpdates))
             automatic.state = updater.automatic ? .on : .off
             menu.addItem(automatic)
         }
@@ -144,7 +149,10 @@ import IslandCore
         confirmAndInstall(offer)
     }
 
-    @objc private func toggleAutomaticUpdates() { coordinator.updater?.automatic.toggle() }
+    @objc private func toggleAutomaticUpdates() {
+        coordinator.updater?.automatic.toggle()
+        coordinator.menu.refresh()
+    }
 
     @objc private func showUpdateLog() {
         guard let updater = coordinator.updater else { return }
@@ -157,7 +165,7 @@ import IslandCore
         guard let updater = coordinator.updater else { return }
         let alert = NSAlert()
         alert.messageText = "Update Hermes Island to \(offer.version.tag)?"
-        alert.informativeText = "You have \(updater.channel.current.tag). It downloads the new version, checks that it is signed by the same developer, then quits and starts again."
+        alert.informativeText = "You have \(updater.channel.current.tag). It downloads the new version if it has not already, checks that it is signed by the same developer, then quits and starts again."
         alert.addButton(withTitle: "Update")
         alert.addButton(withTitle: "Not Now")
         guard alert.runModal() == .alertFirstButtonReturn else { return }

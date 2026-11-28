@@ -7,7 +7,8 @@ A macOS menu bar app: double-tap Left Control to talk out loud with an ACP agent
 - Never listen on fn or Right Control, and add no dictation, so the app runs beside any dictation app.
 - `IslandCore/` holds the pure logic and its tests. It must not import AppKit, AVFoundation, CoreGraphics or FluidAudio (`scripts/test.sh` checks).
 - Settings stay readable from Lip Service's JSON shape (`IslandSettings`), so the first-launch migration keeps working.
-- No network calls besides the pinned model and voice downloads, the user's own voice server, and a signed release's once-a-day update feed on GitHub (`Updater.swift`). A source build makes no update call.
+- No network calls besides the pinned model and voice downloads, the user's own voice server, and a signed release's once-a-day update feed on GitHub and the zip that feed names (`Updater.swift`). A source build makes no update call.
+- A signed release updates itself by default (switch: Install Updates Automatically, off in the menu). It downloads in the background and quits to install only when `UpdatePolicy` allows: no talk or call back, none for two minutes, five minutes of no input, or at launch. Never quit the app during a talk, and never skip the switch.
 - An update installs only what `ReleaseCheck` accepts: this bundle id, the version the feed offers, a signature issued through Apple to the same team, and Gatekeeper's acceptance. Never loosen that check or install from a source build's path.
 - No personal names, hosts, handles or paths in code, defaults, tests or docs. A user's own values live in their settings.
 

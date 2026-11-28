@@ -40,6 +40,9 @@ import os
     var talkRunning: Bool { talk != nil }
     /// A talk is under way or a call back is ringing, so an update that quits the app must wait.
     var inCall: Bool { talk != nil || ringing != nil }
+    /// When a talk or call back was last seen under way, so an update waits a little after one ends.
+    private var lastCallSeen: Date?
+    var secondsSinceCall: TimeInterval? { lastCallSeen.map { Date.now.timeIntervalSince($0) } }
 
     func start() {
         keyTap.onDoubleTap = { [unowned self] in toggleTalk() }
@@ -93,6 +96,9 @@ import os
         keyTap.start(prompting: true)
         menu.refresh()
         updater?.onChange = { [unowned self] in menu.refresh() }
+        updater?.inCall = { [unowned self] in inCall }
+        updater?.secondsSinceCall = { [unowned self] in secondsSinceCall }
+        updater?.quit = { NSApp.terminate(nil) }
         updater?.start()
     }
 
@@ -260,6 +266,7 @@ import os
     }
 
     private func render() {
+        if inCall { lastCallSeen = .now }
         let bar = talk?.bar ?? ringing?.bar
         meter.listen(talk != nil)
         island.show(bar)
