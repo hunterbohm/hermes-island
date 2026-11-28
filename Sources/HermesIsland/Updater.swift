@@ -6,15 +6,21 @@ import os
 /// developer's team id into the signed app's Info.plist; a source build has neither, so it has no `Updater` and never
 /// asks the network anything.
 ///
-/// It asks the feed (a file on the repository's latest GitHub release) at most once a day, and only while "Check for
-/// Updates Automatically" is on. An update downloads the zip, checks its size and hash, unpacks it, and installs it only
-/// if the app inside is this app, at the version the feed offers, signed by the same Apple developer team, and accepted
-/// by Gatekeeper, which for a downloaded app means notarized. It then starts a one-shot launchd job that waits for this
-/// app to quit and runs the release's own `install-update.sh`.
+/// It asks the feed (a file on the repository's latest GitHub release) at most once a day, and only while "Install
+/// Updates Automatically" is on, which is the default. With it on, a newer release is downloaded and checked in the
+/// background and kept as a staged zip; `UpdatePolicy` then decides when to install it: when the Mac is idle and no talk is
+/// under way, or at once when the app next starts. It never quits the app during a talk. An update checks the zip's size
+/// and hash, unpacks it, and installs it only if the app inside is this app, at the version the feed offers, signed by the
+/// same Apple developer team, and accepted by Gatekeeper, which for a downloaded app means notarized. That check runs
+/// again when the staged zip is installed. It then starts a one-shot launchd job that waits for this app to quit and runs
+/// the release's own `install-update.sh`. "Update to…" in the menu installs the same way, at once, after a question.
 @MainActor final class Updater {
     static let automaticKey = "checkForUpdates"
     static let jobLabel = "dev.hermes-island.app.update"
     static let checkInterval: TimeInterval = 24 * 60 * 60
+    /// How often the app looks at whether a staged update can install; the feed itself is asked once a day.
+    static let tickInterval: TimeInterval = 5 * 60
+    private static let attemptKey = "updateAttempt"
     private static let feedLimit = 1 << 20
     private static let log = Logger(subsystem: "dev.hermes-island.app", category: "update")
 
@@ -27,8 +33,16 @@ import os
     let channel: UpdateChannel
     /// The release this app offers now, from the last answer of the feed. Nil when there is none.
     private(set) var offered: ReleaseFeed?
+    /// The release downloaded and checked, waiting to be installed. Nil when there is none.
+    private(set) var staged: ReleaseFeed?
     private(set) var busy = false
+    private var ticking = false
     var onChange: (() -> Void)?
+    /// What the app lends the updater so it stays out of the way: whether a talk or call back is under way, how long ago
+    /// one last was, and how to quit.
+    var inCall: () -> Bool = { false }
+    var secondsSinceCall: () -> TimeInterval? = { nil }
+    var quit: () -> Void = {}
     private let folder: URL
     private let defaults: UserDefaults
     private let session: URLSession
@@ -46,6 +60,7 @@ import os
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: configuration)
         offered = Self.offer((try? readCheck())?.feed, to: channel)
+        staged = readStaged()
     }
 
     /// The feed's release, if it is newer than this app and this Mac can run it.
@@ -53,6 +68,8 @@ import os
         feed?.offer(current: channel.current, system: .running) == nil ? nil : feed
     }
 
+    /// "Install Updates Automatically". On unless the user turned it off; the key is the one the earlier "Check for Updates
+    /// Automatically" switch used, so anyone who turned that off stays opted out.
     var automatic: Bool {
         get { defaults.object(forKey: Self.automaticKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Self.automaticKey) }
@@ -62,6 +79,10 @@ import os
     private var statusURL: URL { folder.appending(path: "status") }
     private var checkURL: URL { folder.appending(path: "release-check.json") }
     private var work: URL { folder.appending(path: "download", directoryHint: .isDirectory) }
+    private var stagedFolder: URL { folder.appending(path: "staged", directoryHint: .isDirectory) }
+    private var stagedArchive: URL { stagedFolder.appending(path: "update.zip") }
+    private var stagedFeedURL: URL { stagedFolder.appending(path: "feed.json") }
+    private var stageCheck: URL { folder.appending(path: "stage-check", directoryHint: .isDirectory) }
 
     /// Whether the last install ended without success: the job left a status that is not 0.
     var lastInstallFailed: Bool {
@@ -69,22 +90,91 @@ import os
         return text.trimmingCharacters(in: .whitespacesAndNewlines) != "0"
     }
 
-    /// Checks when the app starts and then hourly, and asks the feed only when a day has passed since the last answer.
+    /// Looks at the update when the app starts and then every few minutes. The feed is asked only when a day has passed
+    /// since the last answer.
     func start() {
         // A finished install's leftovers: the job's status stays so the menu can say that it failed.
         try? FileManager.default.removeItem(at: work)
-        Task { await checkIfDue() }
-        timer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.checkIfDue() }
+        try? FileManager.default.removeItem(at: stageCheck)
+        if let attempt = readAttempt(), attempt.version <= channel.current { defaults.removeObject(forKey: Self.attemptKey) }
+        if let staged, !(staged.version > channel.current) { discardStaged() }
+        Task { await tick(justLaunched: true) }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.tick(justLaunched: false) }
+        }
+    }
+
+    /// One look at the update: ask the feed if a day has passed, then do what `UpdatePolicy` says, if the switch is on.
+    private func tick(justLaunched: Bool) async {
+        guard automatic, !busy, !ticking else { return }
+        ticking = true
+        defer { ticking = false }
+        await checkIfDue()
+        let situation = UpdatePolicy.Situation(
+            automatic: automatic, offered: offered?.version, staged: staged?.version, attempt: readAttempt(),
+            inCall: inCall(), secondsSinceCall: secondsSinceCall(), secondsIdle: Self.secondsIdle(),
+            justLaunched: justLaunched)
+        guard let offer = offered else { return }
+        switch UpdatePolicy.step(situation) {
+        case .wait: return
+        case .stage: await stage(offer)
+        case .install: await installAutomatically(offer, justLaunched: justLaunched)
         }
     }
 
     private func checkIfDue() async {
-        guard automatic, !busy else { return }
+        guard !busy else { return }
         if let last = try? readCheck(), last.checked_at <= .now, Date.now.timeIntervalSince(last.checked_at) < Self.checkInterval {
             return
         }
         _ = await fetch()
+    }
+
+    /// Seconds since the last keyboard or mouse input.
+    private static func secondsIdle() -> TimeInterval {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+    }
+
+    /// Downloads the offered release and checks it the way an install does, then keeps the zip until it installs. The
+    /// running app is not touched. A release that fails is logged and not tried again for a day.
+    private func stage(_ feed: ReleaseFeed) async {
+        guard !busy else { return }
+        busy = true
+        onChange?()
+        defer { busy = false; onChange?() }
+        discardStaged()
+        do {
+            try makeFolder()
+            try FileManager.default.createDirectory(at: stagedFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(at: stageCheck, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: stageCheck) }
+            try await download(feed.url, to: stagedArchive)
+            _ = try await ReleaseCheck.verify(archive: stagedArchive, feed: feed, channel: channel, folder: stageCheck, run: Self.run)
+            try writePrivate(feed.encoded(), to: stagedFeedURL)
+            staged = feed
+        } catch {
+            discardStaged()
+            writeAttempt(UpdateAttempt(version: feed.version, at: .now))
+            note("Couldn't download \(feed.version.tag): \(error)")
+        }
+    }
+
+    /// Installs the staged release because the policy says the app is out of the way. The attempt is written first, so a
+    /// release whose install does not take is not tried again for a day. The policy is asked again at the last moment,
+    /// after the zip has been checked again, so a switch turned off, a talk, or typing during that wait stops the quit.
+    private func installAutomatically(_ feed: ReleaseFeed, justLaunched: Bool) async {
+        writeAttempt(UpdateAttempt(version: feed.version, at: .now))
+        let stillAllowed: () -> Bool = { [self] in
+            UpdatePolicy.step(.init(automatic: automatic, offered: feed.version, staged: feed.version, attempt: nil,
+                                    inCall: inCall(), secondsSinceCall: secondsSinceCall(), secondsIdle: Self.secondsIdle(),
+                                    justLaunched: justLaunched)) == .install
+        }
+        do {
+            try await install(feed, canQuit: stillAllowed, thenQuit: quit)
+        } catch {
+            // Stopped because the app was no longer out of the way: not a failure; try again when it is.
+            if !stillAllowed() { defaults.removeObject(forKey: Self.attemptKey) }
+        }
     }
 
     /// Asks the feed now. False means it could not be read; the answer is kept so a failed ask is not repeated for a day.
@@ -122,7 +212,13 @@ import os
                 throw ReleaseCheckFailure.changed(offered?.version)
             }
             let archive = work.appending(path: "update.zip")
-            try await download(current.url, to: archive)
+            if staged == current, FileManager.default.fileExists(atPath: stagedArchive.path) {
+                // Downloaded in the background already; the checks below run on it again.
+                try FileManager.default.moveItem(at: stagedArchive, to: archive)
+                discardStaged()
+            } else {
+                try await download(current.url, to: archive)
+            }
             let unpacked = work.appending(path: "unpacked", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let app = try await ReleaseCheck.verify(archive: archive, feed: current, channel: channel, folder: unpacked, run: Self.run)
@@ -211,6 +307,26 @@ import os
             FileHandle.standardError.write(Data("\(error)\n".utf8))
             return 1
         }
+    }
+
+    /// The staged release, if its feed and zip are both still there and it is the kind of release this app would offer.
+    private func readStaged() -> ReleaseFeed? {
+        guard let feed = FileManager.default.contents(atPath: stagedFeedURL.path).flatMap(ReleaseFeed.parse),
+              FileManager.default.fileExists(atPath: stagedArchive.path) else { return nil }
+        return feed
+    }
+
+    private func discardStaged() {
+        try? FileManager.default.removeItem(at: stagedFolder)
+        staged = nil
+    }
+
+    private func readAttempt() -> UpdateAttempt? {
+        defaults.data(forKey: Self.attemptKey).flatMap { try? JSONDecoder.dated.decode(UpdateAttempt.self, from: $0) }
+    }
+
+    private func writeAttempt(_ attempt: UpdateAttempt) {
+        defaults.set(try? JSONEncoder.dated.encode(attempt), forKey: Self.attemptKey)
     }
 
     private func readCheck() throws -> Check {

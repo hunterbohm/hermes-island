@@ -40,7 +40,7 @@ On first launch macOS asks for two permissions:
 
 Open at Login starts off; turn it on in the menu bar item.
 
-**Updates.** A downloaded release looks for a newer one once a day and, when there is one, adds **Update to vX.Y.Z…** to the menu. **Check for Updates…** asks at once; **Check for Updates Automatically** turns the daily check off. An update installs only if it is signed by the same Apple developer team as the app you have and notarized; otherwise nothing changes. An app you built yourself never checks.
+**Updates.** A downloaded release keeps itself current. Once a day it looks for a newer release, downloads it in the background, and checks it is signed by the same Apple developer team as the app you have and notarized; otherwise nothing changes. It installs when you have been away from the keyboard and mouse for five minutes and no talk is under way, or when the app next starts, so it never cuts a talk short. Turn this off with **Install Updates Automatically** in the menu; then **Update to vX.Y.Z…** and **Check for Updates…** still install by hand, whenever you choose. An app you built yourself never updates.
 
 ## Set up Hermes
 
@@ -65,7 +65,7 @@ An agent entry looks like this. `remoteHost` runs the command over SSH on that h
 
 - Your speech becomes text on your Mac. Audio stays in memory and is never written to disk or sent anywhere. The agent gets your words as text.
 - The agent's replies are spoken by a voice made on your Mac (Phonon), unless you set a voice server, which then gets the replies as text.
-- The app goes online by itself only to download the speech model and the voice from huggingface.co on first use, pinned to commits and checked against SHA-256 hashes built into the app. It has no account and no usage count. A downloaded release (not a source build) also asks GitHub once a day for the newest release's small feed file, which sends nothing about you or your Mac beyond what any web request carries; turn that off with **Check for Updates Automatically** in the menu.
+- The app goes online by itself only to download the speech model and the voice from huggingface.co on first use, pinned to commits and checked against SHA-256 hashes built into the app. It has no account and no usage count. A downloaded release (not a source build) also asks GitHub once a day for the newest release's small feed file and, when there is a newer release, downloads it from the same GitHub release. Neither sends anything about you or your Mac beyond what any web request carries; turn both off with **Install Updates Automatically** in the menu.
 - To see Left Control and ⌃⌥M, the app watches the keyboard through Accessibility. It reacts to those two keys only and does not record, store or send any key.
 
 ## Build from source

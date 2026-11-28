@@ -12,7 +12,7 @@ offer it from their menu. A source build (`scripts/build-app.sh`) needs none of 
   opens it without a warning, even offline.
 - **Feed.** `appcast.json`, a file on the release next to the zip. A signed app reads
   `https://github.com/<owner>/<repo>/releases/latest/download/appcast.json` at most once a day, and only while
-  **Check for Updates Automatically** in its menu is on. It holds the version, the zip's URL, size and SHA-256.
+  **Install Updates Automatically** in its menu is on (it is on by default). It holds the version, the zip's URL, size and SHA-256.
 - **The check.** The app installs an update only if the zip matches the feed's size and SHA-256, holds one app that is
   `dev.hermes-island.app` at the version the feed names, has a code signature issued through Apple to the same team
   (`anchor apple generic and identifier "dev.hermes-island.app" and certificate leaf[subject.OU] = "<team id>"`), and
@@ -21,6 +21,12 @@ offer it from their menu. A source build (`scripts/build-app.sh`) needs none of 
   the developer's certificate did not sign, and an older signed zip under a newer version number fails the version
   check. There is no separate update key to lose or keep.
 - **Source builds** have neither Info.plist key, so they never look for updates.
+
+With the switch on, the app downloads and checks the zip in the background (`update/staged/` under its support folder),
+then installs it when the Mac has had no keyboard or mouse input for five minutes and no talk or call back is under way
+(and none ended in the last two minutes), or at once when the app next starts. The check runs again on the staged zip at
+install time. A release that fails to download or whose install does not take is not tried again automatically for a
+day. With the switch off nothing happens by itself; **Update to vX.Y.Z…** and **Check for Updates…** install by hand.
 
 An update quits the app and a launchd job (`dev.hermes-island.app.update`) runs the new release's own
 `Contents/Resources/scripts/install-update.sh`: it swaps the bundle in place, redoes the Open at Login steps macOS 26
