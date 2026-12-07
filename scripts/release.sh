@@ -36,7 +36,7 @@ if command -v secrets >/dev/null; then
     for name in "${names[@]}"; do
         [[ -n "${!name:-}" ]] && continue
         value="$(secrets get --scope product-hereby "$name" 2>/dev/null)" || value=""
-        [[ -n "$value" ]] && printf -v "$name" '%s' "$value"
+        [[ -n "$value" ]] && export "$name=$value"
     done
     unset value
 fi
