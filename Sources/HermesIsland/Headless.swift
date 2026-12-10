@@ -225,11 +225,27 @@ enum Headless {
                 log(error.localizedDescription)
                 return 1
             }
-            try? await Task.sleep(for: .seconds(options.hold))
+            var sampleCount = 0
+            var energy = 0.0
+            let end = ContinuousClock.now + .seconds(options.hold)
+            while true {
+                let left = ContinuousClock.now.duration(to: end)
+                guard left > .zero else { break }
+                try? await Task.sleep(for: min(left, .milliseconds(500)))
+                for sample in microphone.drain() {
+                    sampleCount += 1
+                    energy += Double(sample) * Double(sample)
+                }
+            }
             let first = microphone.firstAudio
-            let samples = microphone.stop(releasedAt: .now)?.samples ?? []
-            let rms = samples.isEmpty ? 0 : (samples.reduce(0) { $0 + Double($1) * Double($1) } / Double(samples.count)).squareRoot()
-            var row: [String: Any] = ["capture": capture, "samples": samples.count, "rms": (rms * 1e5).rounded() / 1e5]
+            if let tail = microphone.stop(releasedAt: .now)?.samples {
+                for sample in tail {
+                    sampleCount += 1
+                    energy += Double(sample) * Double(sample)
+                }
+            }
+            let rms = sampleCount == 0 ? 0 : (energy / Double(sampleCount)).squareRoot()
+            var row: [String: Any] = ["capture": capture, "samples": sampleCount, "rms": (rms * 1e5).rounded() / 1e5]
             if let first { row["ready"] = ((first - keyDown) * 1000).rounded() / 1000 }
             switch source {
             case .device(let uid): row["source"] = AudioDevices.input(uid: uid)?.name ?? uid
@@ -239,7 +255,7 @@ enum Headless {
             }
             if let failure { row["error"] = failure }
             emit(row)
-            if samples.isEmpty { empty = true }
+            if sampleCount == 0 { empty = true }
             try? await Task.sleep(for: .seconds(options.pause))
         }
         return empty ? 1 : 0
