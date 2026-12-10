@@ -5,6 +5,7 @@ import Foundation
 enum Mode {
     case app
     case listInputs
+    case micStart(Headless.MicStartOptions)
     case loginStatus
     case openAtLogin(Bool)
     case verifyUpdate(feed: URL, archive: URL)
@@ -19,6 +20,11 @@ enum Mode {
                    Runs the island in the menu bar. Double-tap Left Control to talk with your agent.
                HermesIsland --list-inputs
                    Prints the audio inputs, the system default, and what Automatic picks.
+               HermesIsland --mic-start [--device UID] [--as-bluetooth] [--times N] [--hold SECONDS] [--pause SECONDS]
+                   Readies the microphone the settings choose, or UID, as the app does, then records N times for SECONDS
+                   each and prints one JSON line per capture: where it recorded from, how long after the start the first
+                   sample was heard, and how many samples came and how loud. Exits 1 if one came back empty.
+                   --as-bluetooth makes every input count as a Bluetooth headset, so a Mac without one runs that path.
                HermesIsland --login-status
                    Prints whether macOS holds the launch agent that starts the app at login.
                HermesIsland --open-at-login on|off
@@ -58,6 +64,19 @@ enum Mode {
             switch rest.popFirst() {
             case "--list-inputs":
                 self = .listInputs
+            case "--mic-start":
+                var options = Headless.MicStartOptions()
+                while let flag = rest.popFirst() {
+                    switch flag {
+                    case "--device": options.device = try Self.value(of: flag, from: &rest)
+                    case "--as-bluetooth": options.asBluetooth = true
+                    case "--times": options.times = try Self.number(of: flag, from: &rest, Int.init, in: 1...100)
+                    case "--hold": options.hold = try Self.number(of: flag, from: &rest, Double.init, in: 0.1...60)
+                    case "--pause": options.pause = try Self.number(of: flag, from: &rest, Double.init, in: 0...60)
+                    default: throw IslandError("unknown option \(flag)")
+                    }
+                }
+                self = .micStart(options)
             case "--login-status":
                 self = .loginStatus
             case "--open-at-login":
@@ -177,6 +196,55 @@ enum Mode {
 
 /// The commands that run without the island.
 enum Headless {
+    struct MicStartOptions {
+        var device: String?
+        var asBluetooth = false
+        var times = 3
+        var hold = 1.0
+        var pause = 1.0
+    }
+
+    /// Records as a talk does, through the app's own `Microphone`, and reports each capture.
+    @MainActor static func micStart(_ options: MicStartOptions) async -> Int32 {
+        if options.asBluetooth { AudioDevices.forcedInputKind = .bluetooth }
+        let settings = SettingsStore.read(SettingsStore.defaults) ?? IslandSettings()
+        AudioDevices.automaticOrder = settings.automaticOrder
+        let choice = options.device.map { MicrophoneChoice.device(uid: $0, name: $0) } ?? settings.microphone
+        let microphone = Microphone()
+        var failure: String?
+        var source: MicrophoneSource?
+        microphone.onFailure = { failure = $0.localizedDescription }
+        microphone.onSource = { source = $0 }
+        microphone.prepare(choice)
+        try? await Task.sleep(for: .seconds(options.pause))
+        var empty = false
+        for capture in 1...options.times {
+            (failure, source) = (nil, nil)
+            let keyDown = Instant.now
+            do { try microphone.start(from: choice) } catch {
+                log(error.localizedDescription)
+                return 1
+            }
+            try? await Task.sleep(for: .seconds(options.hold))
+            let first = microphone.firstAudio
+            let samples = microphone.stop(releasedAt: .now)?.samples ?? []
+            let rms = samples.isEmpty ? 0 : (samples.reduce(0) { $0 + Double($1) * Double($1) } / Double(samples.count)).squareRoot()
+            var row: [String: Any] = ["capture": capture, "samples": samples.count, "rms": (rms * 1e5).rounded() / 1e5]
+            if let first { row["ready"] = ((first - keyDown) * 1000).rounded() / 1000 }
+            switch source {
+            case .device(let uid): row["source"] = AudioDevices.input(uid: uid)?.name ?? uid
+            case .fallback(let missing): row["source"] = "system default, \(missing) is missing"
+            case .systemDefault: row["source"] = AudioDevices.defaultInput()?.name ?? "system default"
+            case nil: break
+            }
+            if let failure { row["error"] = failure }
+            emit(row)
+            if samples.isEmpty { empty = true }
+            try? await Task.sleep(for: .seconds(options.pause))
+        }
+        return empty ? 1 : 0
+    }
+
     static func listInputs() -> Int32 {
         let inputs = AudioDevices.inputs()
         for input in inputs { print("\(input.name)\t\(input.uid)") }

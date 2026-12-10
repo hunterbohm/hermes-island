@@ -188,7 +188,7 @@ struct ServerVoiceProvider: VoiceProvider {
     private var queue: [String] = []
     private var generation = 0
     private var observer: (any NSObjectProtocol)?
-    private let meter = VoiceTap(chunkLatency: 0.06)
+    private let meter = VoiceTap(latency: 0.06)
     private let log = Logger(subsystem: "dev.hermes-island.app", category: "talk")
 
     var voice: VoiceTap? { meter }
