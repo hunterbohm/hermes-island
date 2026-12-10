@@ -17,6 +17,9 @@ case .app:
     }
 case .listInputs:
     exit(Headless.listInputs())
+case .micStart(let options):
+    Task { @MainActor in exit(await Headless.micStart(options)) }
+    dispatchMain()
 case .loginStatus:
     exit(LaunchAgent.report())
 case .openAtLogin(let on):

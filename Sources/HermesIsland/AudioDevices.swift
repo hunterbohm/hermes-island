@@ -1,5 +1,3 @@
-import AudioToolbox
-import AVFoundation
 import CoreAudio
 import IslandCore
 import Foundation
@@ -22,7 +20,7 @@ enum AudioDevices {
     private static let forced = Mutex<MicrophoneInput.Kind?>(nil)
 
     /// Makes every input report this kind, so a Mac with no Bluetooth runs the Bluetooth path. `--mic-start
-    /// --as-bluetooth` sets it, for the hidden Mac checks.
+    /// --as-bluetooth` sets it, to check that path on a Mac without a headset.
     static var forcedInputKind: MicrophoneInput.Kind? {
         get { forced.withLock { $0 } }
         set { forced.withLock { $0 = newValue } }
@@ -103,20 +101,54 @@ enum AudioDevices {
 
     static func input(uid: String) -> Input? { inputs().first { $0.uid == uid } }
 
-    /// Points a fresh engine's input at `device`. False when CoreAudio refuses, and the engine keeps the default.
-    static func select(_ device: AudioDeviceID, for engine: AVAudioEngine) -> Bool {
-        guard let unit = engine.inputNode.audioUnit else { return false }
-        var id = device
-        return AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id,
-                                    UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr
+    /// The input as an input unit would bind to it now, in the format it records in. Nil once it is gone or while it
+    /// reports no rate or no input channels. Reads properties only, which never opens the device.
+    static func binding(for input: Input) -> InputBinding? {
+        var alive = UInt32(0)
+        var aliveSize = UInt32(MemoryLayout<UInt32>.size)
+        var aliveAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsAlive, mScope: kAudioObjectPropertyScopeGlobal,
+                                                      mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(input.deviceID, &aliveAddress, 0, nil, &aliveSize, &alive) == noErr, alive != 0 else { return nil }
+        var rate = Float64(0)
+        var rateSize = UInt32(MemoryLayout<Float64>.size)
+        var rateAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal,
+                                                     mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(input.deviceID, &rateAddress, 0, nil, &rateSize, &rate) == noErr, rate > 0 else { return nil }
+        let channels = inputChannelCount(input.deviceID)
+        guard channels > 0 else { return nil }
+        return InputBinding(uid: input.uid, deviceID: input.deviceID, kind: input.kind,
+                            format: InputFormat(sampleRate: rate, channels: channels))
     }
 
-    /// The device a running or stopped engine's input points at.
-    static func current(of engine: AVAudioEngine) -> AudioDeviceID? {
-        guard let unit = engine.inputNode.audioUnit else { return nil }
-        var id = AudioDeviceID(0)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        return AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, &size) == noErr ? id : nil
+    /// Calls `handler` on `queue` when one device goes away or changes its rate or input channels, until `remove`.
+    final class DeviceWatch {
+        private let device: AudioDeviceID
+        private let queue: DispatchQueue
+        private let block: AudioObjectPropertyListenerBlock
+        private var addresses = [
+            AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsAlive, mScope: kAudioObjectPropertyScopeGlobal,
+                                       mElement: kAudioObjectPropertyElementMain),
+            AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal,
+                                       mElement: kAudioObjectPropertyElementMain),
+            AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration, mScope: kAudioDevicePropertyScopeInput,
+                                       mElement: kAudioObjectPropertyElementMain),
+        ]
+        private var watching = true
+
+        init(_ device: AudioDeviceID, queue: DispatchQueue, _ handler: @escaping @Sendable () -> Void) {
+            (self.device, self.queue) = (device, queue)
+            block = { _, _ in handler() }
+            for index in addresses.indices { AudioObjectAddPropertyListenerBlock(device, &addresses[index], queue, block) }
+        }
+
+        /// Stops calling the handler. A device already gone refuses, which is fine: it calls nothing more.
+        func remove() {
+            guard watching else { return }
+            watching = false
+            for index in addresses.indices { AudioObjectRemovePropertyListenerBlock(device, &addresses[index], queue, block) }
+        }
+
+        deinit { remove() }
     }
 
     /// Whether the default output is headphones, which the microphone can't hear: Bluetooth, such as AirPods, or

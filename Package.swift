@@ -11,8 +11,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "HermesIsland",
-            dependencies: ["CatchException", "IslandCore", .product(name: "FluidAudio", package: "FluidAudio")]
+            dependencies: ["IslandCore", .product(name: "FluidAudio", package: "FluidAudio")]
         ),
-        .target(name: "CatchException"),
     ]
 )
