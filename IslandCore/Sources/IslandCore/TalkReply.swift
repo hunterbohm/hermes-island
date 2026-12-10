@@ -380,7 +380,7 @@ public enum ToolLine {
     /// What a step says when the one before it said the same, so a run of commands reads as progress, not a stutter.
     public static let progress = ["Chipping away", "Making progress", "Getting it done"]
 
-    /// A command's words from its program on: `cd somewhere &&` and wrappers like `sudo`, `timeout 60`, `infisical run --`
+    /// A command's words from its program on: `cd somewhere &&` and wrappers like `sudo`, `timeout 60`, `secrets run --`
     /// and `KEY=value` are skipped.
     static func commandTokens(_ text: String) -> [String] {
         var tokens = text.replacingOccurrences(of: "\n", with: " ").split(whereSeparator: \.isWhitespace).map(String.init)
@@ -396,7 +396,7 @@ public enum ToolLine {
             } else if first == "timeout" || first == "nice" {
                 tokens.removeFirst()
                 if let next = tokens.first, next.allSatisfy({ $0.isNumber || $0 == "s" || $0 == "m" || $0 == "-" || $0 == "n" }) { tokens.removeFirst() }
-            } else if first == "infisical", tokens.dropFirst().first == "run", let dashes = tokens.firstIndex(of: "--") {
+            } else if first == "secrets", tokens.dropFirst().first == "run", let dashes = tokens.firstIndex(of: "--") {
                 tokens.removeFirst(dashes + 1)
             } else if first == "run", tokens.count > 1 {
                 tokens.removeFirst()

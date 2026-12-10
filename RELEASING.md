@@ -40,8 +40,8 @@ its log and result under `~/Library/Application Support/Hermes Island/update/`.
    `"Developer ID Application: <company> (<TEAM ID>)"`.
 2. **Notarization login:** an App Store Connect API key (Users and Access, Integrations, Team Keys), or a keychain
    profile made with `xcrun notarytool store-credentials`.
-3. **Secrets** `release.sh` reads from the environment, kept in the secret store and injected with
-   `infisical run --env=prod --`:
+3. **Secrets** `release.sh` reads from the environment, kept in Infisical's `product-hereby` project (`/cli` tier). It fetches any that are
+   not already set with `secrets get --scope product-hereby`:
 
    | Name | Value |
    | --- | --- |
@@ -57,7 +57,7 @@ its log and result under `~/Library/Application Support/Hermes Island/update/`.
 
 1. Bump nothing in the repo: the version comes from the tag. Tag the commit `vX.Y.Z` (never reuse a tag) and check it
    out clean: `scripts/fetch-deps.sh` once per clone, then `git switch --detach vX.Y.Z`.
-2. `infisical run --env=prod -- scripts/release.sh` builds, signs (hardened runtime, `HermesIsland.entitlements`),
+2. `scripts/release.sh` builds, signs (hardened runtime, `HermesIsland.entitlements`),
    notarizes (a few minutes), staples, zips, writes `appcast.json`, runs the app's own `--verify-update` on the zip and
    feed, uploads both to that tag's GitHub release and marks it latest. Installed apps offer it within a day, or at once
    from **Check for Updates…**. `--no-upload` stops after writing the files to `.build/release-out/<tag>`.
