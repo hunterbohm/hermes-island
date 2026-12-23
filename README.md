@@ -58,7 +58,7 @@ An agent entry looks like this. `remoteHost` runs the command over SSH on that h
 
 	{"id": "hermes", "name": "Hermes", "presetID": "hermes", "command": ["hermes", "acp"], "remoteHost": "my-mac",
 	 "spokenNames": ["Hermes"], "draftOptions": [], "taskOptions": [],
-	 "talkOptions": [{"option": {"id": "model", "value": "anthropic:claude-opus-5-5"}}],
+	 "talkOptions": [{"option": {"id": "model", "value": "anthropic:claude-opus-5-6"}}],
 	 "destination": {"iMessage": {"handle": ""}}}
 
 ## Privacy

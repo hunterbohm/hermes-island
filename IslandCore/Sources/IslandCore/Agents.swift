@@ -51,7 +51,7 @@ public struct AgentPreset: Equatable, Sendable, Identifiable {
         AgentPreset(id: "hermes", name: "Hermes", program: "hermes", command: ["hermes", "acp"], remoteCommand: ["hermes", "acp"],
                     draftOptions: [.option(id: "model", value: "anthropic:claude-haiku-5-5"), .option(id: "reasoning_effort", value: "low")],
                     taskOptions: [],
-                    talkOptions: [.option(id: "model", value: "anthropic:claude-opus-5-5"), .option(id: "reasoning_effort", value: "low")],
+                    talkOptions: [.option(id: "model", value: "anthropic:claude-opus-5-6"), .option(id: "reasoning_effort", value: "low")],
                     talkNote: hermesTalkNote,
                     continuesTalks: true, spokenNames: ["Hermes"], destination: .iMessage(handle: "")),
         AgentPreset(id: "claude", name: "Claude Code", program: "npx", command: ["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
