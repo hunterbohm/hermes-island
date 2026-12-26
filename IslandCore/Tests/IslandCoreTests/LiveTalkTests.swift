@@ -441,6 +441,27 @@ import Testing
         #expect(pieces == [.speech("Here it is. "), .show("https://example.com"), .speech(" Anything else?")])
     }
 
+    @Test func aLongPageIsTheSameHoweverItIsCut() {
+        let page = "<html>" + String(repeating: "<p>Café 👩‍👩‍👧 < b</p></sho", count: 40) + "</html>"
+        let reply = "Look. <show>\(page)</SHOW> And <step>Checking</step>done."
+        let whole: [ReplyPiece] = [.speech("Look. "), .show(page), .speech(" And "), .step("Checking"), .speech("done.")]
+        for size in [1, 2, 3, 5, 6, 7, 8, 64, reply.count] {
+            var splitter = ShowSplitter(), pieces: [ReplyPiece] = [], rest = Substring(reply)
+            while !rest.isEmpty {
+                for piece in splitter.feed(String(rest.prefix(size))) {
+                    if case .speech(let more) = piece, case .speech(let said)? = pieces.last {
+                        pieces[pieces.count - 1] = .speech(said + more)
+                    } else {
+                        pieces.append(piece)
+                    }
+                }
+                rest = rest.dropFirst(size)
+            }
+            #expect(pieces == whole, "cut every \(size) characters")
+            #expect(splitter.finish() == [])
+        }
+    }
+
     @Test func anOpenShowBlockIsShownAtTheEnd() {
         var splitter = ShowSplitter()
         #expect(splitter.feed("Look: <show>a table") == [.speech("Look: ")])

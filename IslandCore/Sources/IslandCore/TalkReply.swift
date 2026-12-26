@@ -25,6 +25,11 @@ public struct ShowSplitter: Sendable {
     public init() {}
 
     public mutating func feed(_ text: String) -> [ReplyPiece] {
+        // A page arrives in thousands of pieces, so each looks for the closing tag only in itself and the end of the last.
+        if let tag = inside, (buffer.suffix(tag.close.count) + text).range(of: tag.close, options: .caseInsensitive) == nil {
+            buffer += text
+            return []
+        }
         buffer += text
         return drain(final: false)
     }
