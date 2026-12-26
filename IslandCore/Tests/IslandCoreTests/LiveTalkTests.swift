@@ -669,7 +669,7 @@ import Testing
         let old = #"{"id":"hermes","name":"Hermes","presetID":"hermes","command":["hermes","acp"],"remoteHost":"home-mac","spokenNames":["Hermes"],"#
             + #""draftOptions":[],"taskOptions":[],"destination":{"agentReply":{}}}"#
         let agent = try JSONDecoder().decode(AgentConnection.self, from: Data(old.utf8))
-        #expect(agent.talkOptions == [.option(id: "model", value: "anthropic:claude-opus-5-5"), .option(id: "reasoning_effort", value: "low")])
+        #expect(agent.talkOptions == [.option(id: "model", value: "anthropic:claude-opus-5-6"), .option(id: "reasoning_effort", value: "low")])
         // It says how to call back, and a saved note of the user's own is kept as it is.
         #expect(agent.talkNote == AgentPreset.hermesTalkNote)
         #expect(agent.talkNote.contains("island_call_back"))
