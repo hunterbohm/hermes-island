@@ -1,7 +1,6 @@
 import IslandCore
 import Foundation
 import os
-import Synchronization
 
 /// Where a talk hears you from: the microphone, or, for the end-to-end test, WAV clips played in real time.
 @MainActor protocol TalkInput: AnyObject {
@@ -63,15 +62,6 @@ import Synchronization
     }
 
     func stop() { last = nil }
-}
-
-/// Your words in the turn under way, for the live preview.
-final class TurnAudio: LiveAudio {
-    private let samples = Mutex<[Float]>([])
-    var count: Int { samples.withLock { $0.count } }
-    func samples(_ range: Range<Int>) -> [Float] { samples.withLock { Array($0[range.clamped(to: 0..<$0.count)]) } }
-    func reset(_ start: [Float]) { samples.withLock { $0 = start } }
-    func append(_ block: [Float]) { samples.withLock { $0 += block } }
 }
 
 /// What the cards next to the bar show for a talk.
@@ -154,8 +144,8 @@ enum TalkEnd: Equatable {
     private var connected = false
     /// A turn you finished before the agent was ready.
     private var waitingTurn: TalkUtterance?
-    private let words = TurnAudio()
-    private var previews: Task<Void, Never>?
+    /// Keeps the speech model awake while you talk.
+    private var waking: Task<Void, Never>?
     /// Your words up to a pause, being transcribed while the pause may still end the turn. `speechEnd` is the end of
     /// the last words it heard.
     private var early: (speechEnd: Instant, text: Task<String, any Error>)?
@@ -336,7 +326,7 @@ enum TalkEnd: Equatable {
         ticker?.cancel()
         connecting?.cancel()
         voicing?.cancel()
-        previews?.cancel()
+        waking?.cancel()
         transcribing?.cancel()
         prompting?.cancel()
         permissionTimeout?.cancel()
@@ -387,7 +377,6 @@ enum TalkEnd: Equatable {
             let time = now + -ago
             let event = ear.hear(samples, at: time, playing: playing(before: host - ago),
                                  playingNow: playing(before: host - ago - Self.echoDelay, over: ear.timing.block))
-            if ear.isHearing, event?.startsTurn != true { words.append(samples) }
             if let event { handle(event, at: time) }
             if ended { return }
         }
@@ -410,17 +399,16 @@ enum TalkEnd: Equatable {
             }
             hearing()
         case .paused(let soFar):
-            // Previews would only decode the quiet again, and would hold up the worker.
-            previews?.cancel()
+            waking?.cancel()
             early?.text.cancel()
             let recording = Recording(samples: soFar.samples, releasedAt: soFar.turnEnd)
             early = (soFar.speechEnd, Task { [engine] in try await engine.dictate(recording).text })
         case .resumed:
             early = nil
-            startPreviews()
+            keepModelAwake()
         case .dropped:
             early = nil
-            previews?.cancel()
+            waking?.cancel()
             if permission != nil {
                 ear.agentWorking(at: time)
                 bar = TalkBar(agent: bar.agent, phase: .thinking, activity: permissionHint)
@@ -428,14 +416,14 @@ enum TalkEnd: Equatable {
                 bar = TalkBar(agent: bar.agent, phase: connected ? .listening : .connecting)
             }
         case .ended(let utterance):
-            previews?.cancel()
+            waking?.cancel()
             // Until the result starts playing, the next words are the agent's, so what you said meanwhile is dropped.
             if openingPending {
                 ear.agentWorking(at: time)
                 bar = TalkBar(agent: bar.agent, phase: connected ? .thinking : .connecting, activity: "Calling back")
                 return
             }
-            bar = TalkBar(agent: bar.agent, phase: .thinking, line: bar.line)
+            bar = TalkBar(agent: bar.agent, phase: .thinking)
             if connected { transcribe(utterance) } else { waitingTurn = utterance }
         case .idleWarning:
             bar.endingSoon = true
@@ -446,19 +434,23 @@ enum TalkEnd: Equatable {
 
     private func hearing() {
         utterances += 1
-        words.reset(ear.heard)
         early = nil
         bar = TalkBar(agent: bar.agent, phase: .hearing)
-        startPreviews()
+        keepModelAwake()
     }
 
-    private func startPreviews() {
-        previews?.cancel()
-        let stream = engine.previews(of: words)
-        previews = Task { [weak self] in
-            for await text in stream {
-                guard let self, self.ear.isHearing else { continue }
-                self.bar.line = Speech.collapse(text)
+    /// The model answers slower after sitting idle. After an idle as long as the clip (up to 18 s), it still took 0.16 s at
+    /// the median and 0.29 s at the 95th percentile on an M4, inside the 0.3 s from a pause to the end of the turn.
+    private static let wakeEvery = 10.0
+
+    /// Wakes the model as you start to talk and again every `wakeEvery` seconds. Your words are read only when you pause:
+    /// the closed island has no place to show them sooner.
+    private func keepModelAwake() {
+        waking?.cancel()
+        waking = Task { [engine] in
+            while !Task.isCancelled {
+                engine.prepare()
+                try? await Task.sleep(for: .seconds(Self.wakeEvery))
             }
         }
     }
