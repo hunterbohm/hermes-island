@@ -509,7 +509,7 @@ import Testing
             ("terminal: python3 skills/custom-skills/meet/prep.py --a", "execute", "Running a few commands"),
             ("terminal: python3 - <<'EOF' print(1) EOF", "execute", "Running a few commands"),
             ("terminal: K=$(cat ~/.config/cli-gateway/management.key) curl -s -H \"x: $K\" http://x", "execute", "Running a few commands"),
-            ("terminal: OPENAI_API_KEY=sk-abc123 infisical run --env=prod -- git push origin main", "execute", "Running a few commands"),
+            ("terminal: OPENAI_API_KEY=sk-abc123 secrets run -- gh pr list", "execute", "Checking GitHub"),
             ("terminal: timeout 60 hermes cron list", "execute", "Checking with another agent"),
             ("terminal: git commit -m 'fix the gmail bug'", "execute", "Running a few commands"),
             ("terminal: ghp_abcdefghijklmnop1234567890 --x", "execute", "Running a few commands"),
