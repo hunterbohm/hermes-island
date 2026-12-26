@@ -13,7 +13,7 @@ protocol LiveAudio: Sendable {
 
 /// The single owner of FluidAudio: download, compile, residency, vocabulary boosting, and the text finishing
 /// that depends on the vocabulary. One worker task drains one job stream, and the FluidAudio objects exist only
-/// as that task's locals. A warmup or preview never overlaps a transcription and a vocabulary rebuild never lands
+/// as that task's locals. A warmup never overlaps a transcription and a vocabulary rebuild never lands
 /// mid-dictation, even though AsrManager is reentrant at its awaits.
 final class SpeechEngine: Sendable {
     struct Options: Sendable {
@@ -22,16 +22,11 @@ final class SpeechEngine: Sendable {
         var models = ModelStore(directory: ModelStore.defaultDirectory)
     }
 
-    /// Measured on the M4 mini over the bench clips: with a preview every 0.3 s, release to text stayed at
-    /// p50 0.24 s, the same as without previews, because they keep the model warm.
-    static let previewInterval = Duration.milliseconds(300)
-
     fileprivate enum Job: Sendable {
         /// Key-down: a new capture starts.
         case warm
         case configure(Vocabulary?)
         case screenNames([String])
-        case preview(any LiveAudio, CheckedContinuation<String?, Never>)
         case dictate(Recording, CheckedContinuation<Dictation, any Error>)
     }
 
@@ -62,28 +57,6 @@ final class SpeechEngine: Sendable {
     /// cancels it and boosts with the vocabulary alone, so release never waits on the build.
     func boost(screenNames: [String]) { jobs.yield(.screenNames(screenNames)) }
 
-    /// The words so far, without boosting, from the newest 15 s of a capture, so the cost stays flat however long
-    /// it runs. Nil, without decoding, when a dictation is queued. After answering, the worker computes any
-    /// boosting window the capture has completed, so release pays only for the last one.
-    func preview(_ audio: any LiveAudio) async -> String? {
-        await withCheckedContinuation { jobs.yield(.preview(audio, $0)) }
-    }
-
-    /// Previews every `previewInterval` until the consuming task is cancelled. A preview in flight then still
-    /// finishes on the worker, and its text is dropped.
-    func previews(of audio: any LiveAudio) -> AsyncStream<String> {
-        AsyncStream { continuation in
-            let producer = Task { [self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: Self.previewInterval)
-                    if !Task.isCancelled, let text = await preview(audio) { continuation.yield(text) }
-                }
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in producer.cancel() }
-        }
-    }
-
     /// Release. Runs after any load or warmup ahead of it. A dictation made before the model is ready waits here
     /// with its audio in memory. After a load failure it waits for `retry()`.
     func dictate(_ recording: Recording) async throws -> Dictation {
@@ -97,7 +70,7 @@ final class SpeechEngine: Sendable {
     func retry() { retries.yield() }
 }
 
-/// Dictations yielded but not yet started, so a queued warmup or preview can tell that a dictation waits behind it.
+/// Dictations yielded but not yet started, so a queued warmup can tell that a dictation waits behind it.
 private final class DictationCount: Sendable {
     private let value = Atomic<Int>(0)
     func add(_ n: Int) { value.wrappingAdd(n, ordering: .relaxed) }
@@ -107,14 +80,6 @@ private final class DictationCount: Sendable {
 private struct LogProbs: Sendable {
     var frames: [[Float]]
     var frameDuration: Double
-}
-
-/// A boosting window computed while the key was held, with the audio it came from, so release reuses it only
-/// for the same audio.
-private struct CachedWindow: Sendable {
-    var range: Range<Int>
-    var audio: [Float]
-    var logProbs: LogProbs
 }
 
 /// Vocabulary boosting in two halves, which together do what `VocabularyBoostingSession.rescore` does in one call.
@@ -143,18 +108,13 @@ private struct Booster: Sendable {
         return LogProbs(frames: result.logProbs, frameDuration: result.frameDuration)
     }
 
-    /// The whole recording's log-probabilities, run window by window the way FluidAudio runs them, reusing the
-    /// windows computed while the key was held. Nil on a model failure, which turns boosting off for this
-    /// dictation and nothing else.
-    func logProbs(_ samples: [Float], reusing cached: [CachedWindow]) async -> LogProbs? {
+    /// The whole recording's log-probabilities, run window by window the way FluidAudio runs them. Nil on a
+    /// model failure, which turns boosting off for this dictation and nothing else.
+    func allLogProbs(_ samples: [Float]) async -> LogProbs? {
         var windows: [LogProbs] = []
-        for (index, range) in CtcWindows.ranges(count: samples.count).enumerated() {
-            if index < cached.count, cached[index].range == range, cached[index].audio.elementsEqual(samples[range]) {
-                windows.append(cached[index].logProbs)
-            } else {
-                guard let computed = try? await logProbs(Array(samples[range])) else { return nil }
-                windows.append(computed)
-            }
+        for range in CtcWindows.ranges(count: samples.count) {
+            guard let computed = try? await logProbs(Array(samples[range])) else { return nil }
+            windows.append(computed)
         }
         guard let first = windows.first else { return nil }
         return LogProbs(frames: CtcWindows.merge(windows.map(\.frames), frameDuration: first.frameDuration,
@@ -210,7 +170,6 @@ private struct CaptureBuild {
 private struct Worker {
     /// FluidAudio rejects audio under 0.3 s. Padding to 1 s costs nothing, since it pads to 15 s internally.
     static let minimumSamples = 16_000
-    static let previewSamples = 15 * 16_000
 
     let asr: AsrManager
     let store: ModelStore
@@ -223,8 +182,6 @@ private struct Worker {
     var finisher: TextFinisher
     /// Nil until the first model run after loading, which counts as idle.
     var lastRun: Instant?
-    /// Boosting windows of the capture in progress, in order from the first.
-    var windows: [CachedWindow] = []
 
     static func run(jobs: AsyncStream<SpeechEngine.Job>, retries: AsyncStream<Void>, vocabulary: Vocabulary?,
                     options: SpeechEngine.Options, queued: DictationCount,
@@ -250,13 +207,6 @@ private struct Worker {
                 await worker.reconfigure(vocabulary, onStatus)
             case .screenNames(let names):
                 if queued.isZero { worker.boost(screenNames: names) }
-            case .preview(let audio, let continuation):
-                guard queued.isZero else {
-                    continuation.resume(returning: nil)
-                    break
-                }
-                continuation.resume(returning: await worker.preview(audio))
-                if queued.isZero { await worker.computeCompletedWindow(of: audio) }
             case .dictate(let recording, let continuation):
                 queued.add(-1)
                 do { continuation.resume(returning: try await worker.transcribe(recording)) } catch {
@@ -290,7 +240,6 @@ private struct Worker {
         _ = terms
         self.vocabulary = vocabulary
         booster = nil
-        windows = []
         defer { boost(screenNames: screenNames) }
         guard let vocabulary, !vocabulary.terms.isEmpty else {
             onStatus(.ready(boosting: .off))
@@ -331,32 +280,6 @@ private struct Worker {
         lastRun = .now
     }
 
-    mutating func preview(_ audio: any LiveAudio) async -> String? {
-        let end = audio.count
-        guard end > 0 else { return nil }
-        defer { lastRun = .now }
-        guard let result = try? await decode(Self.padded(audio.samples(max(0, end - Self.previewSamples)..<end))) else {
-            return nil
-        }
-        return finisher.finish(raw: result.text, boosted: nil)
-    }
-
-    /// At most one window per call, so a release waits on at most one. Windows of an earlier capture are dropped
-    /// once a new capture no longer matches them. A closed capture reads as empty, and its windows stay for the
-    /// dictation queued behind this preview.
-    mutating func computeCompletedWindow(of audio: any LiveAudio) async {
-        guard let booster else { return }
-        let count = audio.count
-        guard count > 0 else { return }
-        if let last = windows.last, count < last.range.upperBound { windows = [] }
-        guard CtcWindows.window(windows.count).upperBound <= count else { return }
-        if let last = windows.last, !audio.samples(last.range).elementsEqual(last.audio) { windows = [] }
-        let range = CtcWindows.window(windows.count)
-        let samples = audio.samples(range)
-        guard samples.count == range.count, let logProbs = try? await booster.logProbs(samples) else { return }
-        windows.append(CachedWindow(range: range, audio: samples, logProbs: logProbs))
-    }
-
     /// The boosting model runs alongside the decode, since it needs only the audio and the two models share no
     /// state. Rescoring waits for both.
     mutating func transcribe(_ recording: Recording) async throws -> Dictation {
@@ -364,12 +287,11 @@ private struct Worker {
         let captureBooster = capture?.take(), screenTerms = captureBooster == nil ? 0 : screenNames.count
         defer {
             lastRun = .now
-            windows = []
             boost(screenNames: [])
         }
         let samples = Self.padded(recording.samples)
-        let booster = captureBooster ?? booster, cached = windows
-        async let logProbs = booster?.logProbs(samples, reusing: cached)
+        let booster = captureBooster ?? booster
+        async let logProbs = booster?.allLogProbs(samples)
         let result: ASRResult
         do { result = try await decode(samples) } catch { result = try await decode(samples) }
         let decoded = Instant.now
