@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the tagged HEAD as a Developer ID signed, Apple-notarized release and publishes it.
 # Usage: release.sh [--no-upload]
-# Run it on a Mac with the Developer ID certificate in its keychain, under `infisical run --env=prod --` (see RELEASING.md):
+# Run it on a Mac with the Developer ID certificate in its keychain, under `secrets get --scope product-hereby` (exported into env; see `~/command-center/docs/infisical.md`) (see RELEASING.md):
 #   HEREBY_SIGN_IDENTITY   the certificate's name, "Developer ID Application: <company> (<team id>)"
 #   HEREBY_TEAM_ID         the ten-character team id; updates must be signed by it
 #   Notarization, one of:  HEREBY_NOTARY_PROFILE (a `notarytool store-credentials` keychain profile), or
@@ -39,7 +39,7 @@ if [[ -z "${HEREBY_NOTARY_PROFILE:-}" ]]; then
     done
 fi
 if [[ ${#missing[@]} -gt 0 ]]; then
-    printf 'Not releasing: missing %s. Run it under `infisical run --env=prod --`; see RELEASING.md.\n' "${missing[*]}" >&2
+    printf 'Not releasing: missing %s. Run it under `secrets get --scope product-hereby` (exported into env; see `~/command-center/docs/infisical.md`); see RELEASING.md.\n' "${missing[*]}" >&2
     exit 1
 fi
 if [[ ! "$HEREBY_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then printf 'HEREBY_TEAM_ID is not a team id.\n' >&2; exit 1; fi
