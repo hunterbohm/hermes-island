@@ -83,6 +83,20 @@ import Testing
         #expect(threads.session(for: "hermes", launch: "exec hermes acp") == nil)
     }
 
+    /// A remote agent gets a limit on connecting, and its saved conversation keeps the name it had before there was one.
+    @Test func theConnectLimitIsRunButNotPartOfWhatNamesTheConversation() {
+        func agent(host: String?) -> AgentConnection {
+            AgentConnection(id: "mine", name: "Mine", presetID: "custom", command: ["my-agent", "acp"], remoteHost: host, spokenNames: [],
+                            draftOptions: [], taskOptions: [], destination: .agentReply)
+        }
+        let far = agent(host: "home-mac"), near = agent(host: nil)
+        #expect(far.shellCommand.hasPrefix("exec ssh -T -o BatchMode=yes home-mac "))
+        #expect(far.launchCommand == far.shellCommand.replacing("BatchMode=yes ", with: "BatchMode=yes -o ConnectTimeout=15 ", maxReplacements: 1))
+        #expect(near.launchCommand == near.shellCommand)
+        // What ssh says when the limit runs out already has its next step.
+        #expect(far.hint(forTrouble: "ssh: connect to host home-mac port 22: Operation timed out")?.contains("is awake") == true)
+    }
+
     /// Hermes's iMessage chat has no timer, and neither does this: the file holds nothing that could age out.
     @Test func theThreadHasNoClockSoItNeverExpires() throws {
         var threads = TalkThreads()

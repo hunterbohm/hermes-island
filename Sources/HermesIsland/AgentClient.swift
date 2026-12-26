@@ -536,7 +536,7 @@ actor ACPClient {
                 }
             }
             let id = agent.id
-            let client = try ACPClient(name: agent.name, shellCommand: command, cwd: cwd, onExit: { [weak self] in
+            let client = try ACPClient(name: agent.name, shellCommand: agent.launchCommand, cwd: cwd, onExit: { [weak self] in
                 Task { @MainActor in await self?.exited(id) }
             })
             do {
