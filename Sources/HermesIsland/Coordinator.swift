@@ -167,13 +167,13 @@ import os
         talk.onCard = { [unowned self] event in
             if !island.take(event) { talkCards.handle(event, agent: barAgent, under: (island.islandRect, .top)) }
         }
-        talk.onOpening = { [unowned self] said in
+        talk.onOpening = { [unowned self, weak talk] said in
             guard let id = callInTalk else { return }
             callInTalk = nil
             CallChannel.post(CallbackUpdate(id: id, status: said ? .delivered : .failed,
                                             detail: said ? nil : "\(agent.name) couldn't say the result"))
             // Not from in here: the talk may be about to send what you said.
-            if case .failed(let why) = engineStatus { Task { self.talk?.end(.failed(why)) } }
+            if case .failed(let why) = engineStatus { Task { talk?.end(.failed(why)) } }
         }
         talk.onEnd = { [unowned self, weak talk] reason in
             guard let talk, self.talk === talk else { return }
