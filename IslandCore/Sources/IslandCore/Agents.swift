@@ -186,14 +186,20 @@ public struct AgentConnection: Equatable, Codable, Sendable, Identifiable {
 
     /// The argument vector for `$SHELL -lc`, with each word quoted for the shell. A remote host wraps it in ssh, which
     /// passes the remote command to the far side's shell as one string.
-    public var shellCommand: String {
+    /// It also names the saved conversation, so a change here starts every one over: see `launchCommand`.
+    public var shellCommand: String { commandLine(ssh: "ssh -T -o BatchMode=yes") }
+
+    /// `shellCommand` as it is run. ssh can wait minutes for a host that is asleep, so connecting gets 15 s.
+    public var launchCommand: String { commandLine(ssh: "ssh -T -o BatchMode=yes -o ConnectTimeout=15") }
+
+    private func commandLine(ssh: String) -> String {
         let local = command.map(ShellQuote.quote).joined(separator: " ")
         guard let host = remoteHost?.trimmingCharacters(in: .whitespaces), !host.isEmpty else { return "exec " + local }
         let preset = AgentPreset.with(id: presetID)
         let words = (preset?.command == command ? preset?.remoteCommand : nil) ?? command
         // Through the far side's login shell, as here, so a program on its .zprofile PATH, such as Homebrew's, is found.
         let remote = #"exec "${SHELL:-/bin/sh}" -lc "# + ShellQuote.quote(ShellWords.join(words))
-        return "exec ssh -T -o BatchMode=yes " + ShellQuote.quote(host) + " " + ShellQuote.quote(remote)
+        return "exec \(ssh) " + ShellQuote.quote(host) + " " + ShellQuote.quote(remote)
     }
 }
 
