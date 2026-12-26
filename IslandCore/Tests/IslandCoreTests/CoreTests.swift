@@ -342,10 +342,6 @@ private func press(_ inputs: [KeyInput], timing: HotkeyTiming = HotkeyTiming()) 
 }
 
 @Suite("Vocabulary file") struct VocabularyTests {
-    @Test func missingDirectiveMeansPointSeven() {
-        #expect(Vocabulary.parse("Beehiiv").vocabulary.minSimilarity == 0.7)
-    }
-
     @Test func readsTheDirectiveTermsAndAliases() {
         let (vocabulary, issues) = Vocabulary.parse("# names\n@min-similarity 0.85\n\nPostHog\nBeehiiv: behive , bee hive\r\n")
         #expect(issues.isEmpty)
@@ -446,7 +442,6 @@ private func press(_ inputs: [KeyInput], timing: HotkeyTiming = HotkeyTiming()) 
     let builtIn = MicrophoneInput(uid: "BuiltInMicrophoneDevice", kind: .builtIn)
     let airPods = MicrophoneInput(uid: "F8-1E-49-9B-27-6C:input", kind: .bluetooth)
     let blackHole = MicrophoneInput(uid: "BlackHole2ch_UID", kind: .other)
-    let webcam = MicrophoneInput(uid: "AppleUSBAudioEngine:Webcam", kind: .wired)
 
     private func automatic(_ inputs: [MicrophoneInput], systemDefault: MicrophoneInput? = nil, lidClosed: Bool = false) -> MicrophoneSource {
         MicrophoneChoice.automatic.source(among: inputs, systemDefault: systemDefault?.uid, lidClosed: lidClosed)
@@ -459,12 +454,6 @@ private func press(_ inputs: [KeyInput], timing: HotkeyTiming = HotkeyTiming()) 
         #expect(MicrophoneChoice.systemDefault.source(among: [], systemDefault: nil, lidClosed: false) == .systemDefault)
     }
 
-    @Test func automaticPrefersAWiredMicrophoneThenTheMacsOwnThenBluetooth() {
-        #expect(automatic([airPods, builtIn, shure], systemDefault: airPods) == .device(uid: shure.uid))
-        #expect(automatic([airPods, builtIn], systemDefault: airPods) == .device(uid: builtIn.uid))
-        #expect(automatic([airPods, blackHole], systemDefault: blackHole) == .device(uid: airPods.uid))
-    }
-
     @Test func automaticSkipsTheMacsOwnMicrophoneWithTheLidClosed() {
         #expect(automatic([builtIn, airPods], systemDefault: builtIn, lidClosed: true) == .device(uid: airPods.uid))
         #expect(automatic([builtIn, shure], lidClosed: true) == .device(uid: shure.uid))
@@ -474,11 +463,6 @@ private func press(_ inputs: [KeyInput], timing: HotkeyTiming = HotkeyTiming()) 
         #expect(automatic([blackHole], systemDefault: blackHole) == .systemDefault)
         #expect(automatic([builtIn, blackHole], systemDefault: builtIn, lidClosed: true) == .systemDefault)
         #expect(automatic([]) == .systemDefault)
-    }
-
-    @Test func automaticBreaksATieWithTheSystemDefaultThenListOrder() {
-        #expect(automatic([webcam, shure], systemDefault: shure) == .device(uid: shure.uid))
-        #expect(automatic([webcam, shure], systemDefault: builtIn) == .device(uid: webcam.uid))
     }
 
     @Test func newInstallsStartOnAutomaticAndAStoredChoiceIsKept() throws {

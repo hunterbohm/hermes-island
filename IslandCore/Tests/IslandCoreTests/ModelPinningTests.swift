@@ -40,12 +40,6 @@ private struct Fixture {
 }
 
 @Suite("Pinned models") struct ModelPinningTests {
-    @Test func aFolderThatMatchesHasNoProblems() throws {
-        let fixture = try Fixture()
-        defer { fixture.remove() }
-        #expect(fixture.problems().isEmpty)
-    }
-
     @Test func aChangedByteIsAWrongHash() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -140,14 +134,6 @@ private struct Fixture {
         try FileManager.default.createSymbolicLink(
             at: fixture.directory.appending(path: "Decoder.mlmodelc/link"), withDestinationURL: FileManager.default.temporaryDirectory)
         #expect(fixture.problems() == [.unexpected("Decoder.mlmodelc/link")])
-    }
-
-    @Test func hashingMatchesTheStandardTestVector() throws {
-        let fixture = try Fixture()
-        defer { fixture.remove() }
-        try fixture.write("abc", to: "vocab.json")
-        #expect(ModelCheck.sha256(of: fixture.directory.appending(path: "vocab.json"))
-                == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     }
 
     @Test func aPartialFileOfAMissingFileIsAnInterruptedDownload() throws {

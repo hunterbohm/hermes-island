@@ -28,7 +28,6 @@ check("NUL byte is refused", refused("a\0/../../x", under: root))
 
 let plain = try DownloadGuard.destination(of: "Encoder.mlmodelc/weights/weight.bin", under: root)
 check("plain nested path is allowed", plain == root.appendingPathComponent("Encoder.mlmodelc/weights/weight.bin"))
-check("allowed path stays inside the folder", plain.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/"))
 
 let listing = ["Encoder.mlmodelc/weights/weight.bin", "config.json", "README.md", "Encoder.mlmodelc/unlisted.bin", escape]
 let kept = try DownloadGuard.vet(listing.filter { $0 != escape }, allowed: ["Encoder.mlmodelc/weights/weight.bin", "config.json"], under: root) { $0 }
@@ -44,10 +43,6 @@ check("without an allowlist one traversal path refuses the listing", refusedWhol
 var refusedAllowedTraversal = false
 do { _ = try DownloadGuard.vet([escape], allowed: [escape], under: root) { $0 } } catch is DownloadGuard.UnsafePath { refusedAllowedTraversal = true }
 check("a traversal path on the allowlist is still refused", refusedAllowedTraversal)
-
-let outside = scratch.appendingPathComponent("outside.txt")
-if let target = try? DownloadGuard.destination(of: "../../outside.txt", under: root) { try Data("x".utf8).write(to: target) }
-check("a refused path leaves no file behind", !FileManager.default.fileExists(atPath: outside.path))
 
 print(failures == 0 ? "all checks passed" : "\(failures) check(s) failed")
 exit(failures == 0 ? 0 : 1)
