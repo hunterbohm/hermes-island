@@ -18,7 +18,6 @@ sys.modules["island"] = island
 spec.loader.exec_module(island)
 
 FAKE = """#!/bin/sh
-if [ "$1" = --help ]; then echo 'HermesIsland call --about TEXT' >&2; echo 'HermesIsland agent [--hermes]' >&2; exit 0; fi
 printf '%s\\n' "$@" > "$0.args"
 cat > "$0.stdin"
 case "$1" in
@@ -67,11 +66,12 @@ class IslandTests(unittest.TestCase):
     def test_a_transport_gets_one_quoted_remote_command(self):
         reach = island.Island.from_settings({"transport": "ssh -o BatchMode=yes my-mac", "app_path": ""}.get)
         command = reach.command(["call", "--about", "it's done; rm -rf /"])
-        self.assertEqual(command[:3], ["ssh", "-o", "BatchMode=yes"])
-        self.assertEqual(command[3], "my-mac")
-        self.assertEqual(len(command), 5)
-        self.assertIn("'it'\"'\"'s done; rm -rf /'", command[4])
+        self.assertEqual(command[:-1], ["ssh", "-o", "ConnectTimeout=15", "-o", "BatchMode=yes", "my-mac"])
+        self.assertIn("'it'\"'\"'s done; rm -rf /'", command[-1])
         self.assertIsNone(reach.missing())
+        # A limit of the user's own stands, and another transport gets no ssh option.
+        for transport in (["ssh", "-oConnectTimeout=5", "my-mac"], ["my-relay"]):
+            self.assertEqual(island.Island(transport=transport).command(["call"])[:-1], transport)
 
     def test_setup_runs_the_apps_agent_command(self):
         code, out = island.setup(island.Island(app=str(self.app)), "home-mac")
@@ -79,12 +79,39 @@ class IslandTests(unittest.TestCase):
         self.assertEqual(Path(str(self.app) + ".args").read_text().splitlines(), ["agent", "--hermes", "--host", "home-mac"])
         self.assertEqual(json.loads(out)["agent"]["name"], "Hermes")
 
-    def test_an_older_app_is_never_sent_a_command_it_would_take_for_a_launch(self):
-        self.app.write_text("#!/bin/sh\necho usage >&2\nprintf '%s\\n' \"$@\" >> \"$0.args\"\n")
-        older = island.Island(app=str(self.app))
-        self.assertIn("too old", island.call_back(older, "x", "y")["detail"])
-        self.assertEqual(island.setup(older, None)[0], 1)
-        self.assertEqual(Path(str(self.app) + ".args").read_text().split(), ["--help", "--help"])
+    def through(self, script):
+        """An island behind a transport that runs `script`, and the file it logs one line to per connection."""
+        relay = Path(self.folder.name) / "relay"
+        relay.write_text(f"#!/bin/sh\necho x >> '{relay}.log'\n{script}\n")
+        relay.chmod(0o755)
+        return island.Island(transport=[str(relay)]), Path(f"{relay}.log")
+
+    def test_a_mac_that_refuses_is_named_as_the_problem(self):
+        reach, log = self.through("echo 'ssh: connect to host my-mac port 22: Connection refused' >&2; exit 255")
+        outcome = island.call_back(reach, "x", "y")
+        self.assertEqual((outcome["status"], outcome["exit_code"], outcome["next"]), ("failed", 5, "could not ring"))
+        code, message = island.setup(reach, None)
+        label, problem = island.status(reach)[-1]
+        self.assertEqual((code, label), (1, "problem"))
+        for said in (outcome["detail"], message, problem):
+            self.assertIn("didn't answer over the transport", said)
+            self.assertIn("Connection refused", said)
+        # One connection each: a status stops at the first that fails.
+        self.assertEqual(len(log.read_text().split()), 3)
+
+    def test_a_mac_that_stays_silent_is_an_error_and_not_a_crash(self):
+        reach, _ = self.through("exit 0")
+        silent = subprocess.TimeoutExpired(["ssh"], 30)
+        with mock.patch.object(island.subprocess, "run", side_effect=silent) as run:
+            self.assertEqual(island.call_back(reach, "x", "y")["exit_code"], 5)
+            self.assertEqual(island.setup(reach, None), (1, "Hermes Island didn't finish in 30 seconds"))
+            self.assertEqual(island.status(reach)[-1], ("problem", "Hermes Island didn't finish in 20 seconds"))
+            self.assertEqual(run.call_count, 3)
+
+    def test_a_link_that_drops_after_the_ring_keeps_what_the_island_said(self):
+        reach, _ = self.through("echo '{\"status\":\"answered\"}'; exit 255")
+        outcome = island.call_back(reach, "x", "y")
+        self.assertEqual((outcome["status"], outcome["exit_code"]), ("answered", 255))
 
     def test_the_source_is_the_repository_around_the_plugin(self):
         self.assertEqual(island.source_checkout(HERE), HERE.parent)
