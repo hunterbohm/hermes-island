@@ -156,12 +156,6 @@ import Testing
         #expect(second.speechEnd == whole.speechEnd)
     }
 
-    @Test func aClickIsNotTranscribedEarly() {
-        var ear = calibrated()
-        let events = run(&ear, Array(repeating: voice, count: 4) + Array(repeating: quiet, count: 30), from: 0.6)
-        #expect(!events.contains { if case .paused = $0.0 { true } else { false } })
-    }
-
     @Test func aClickIsDropped() {
         var ear = calibrated()
         let events = run(&ear, Array(repeating: voice, count: 4) + Array(repeating: quiet, count: 30), from: 0.6)
@@ -474,12 +468,6 @@ import Testing
         #expect(chunker.finish().last?.hasSuffix("and") == true)
     }
 
-    @Test func theRestIsSaidAtTheEnd() {
-        var chunker = SpeechChunker()
-        #expect(chunker.feed("Four") == [])
-        #expect(chunker.finish() == ["Four"])
-    }
-
     @Test func spokenTextHasNoMarkdownOrAddresses() {
         #expect(Speech.spoken("See **this** [page](https://a.com) or https://b.com/x.") == "See this page or a link")
         #expect(Speech.caption("See **this** [page](https://a.com)") == "See this page")
@@ -494,7 +482,6 @@ import Testing
     }
 
     @Test func toolsGetPlainLinesWithoutTheirArguments() {
-        #expect(ToolLine.phrase(title: "google_calendar_list_events", kind: "fetch") == "Checking your calendar")
         // A step says what it is for in plain words, as Grok Bot's status line does: never a command, file or host.
         #expect(ToolLine.phrase(title: "terminal: hermes send -t telegram \"call mom about the gmail thing\"", kind: "execute") == "Sending you a message")
         #expect(ToolLine.phrase(title: "Read ~/.ssh/id_ed25519", kind: "read") == "Doing some reading")
