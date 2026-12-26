@@ -364,6 +364,7 @@ public enum ToolLine {
         guard let first = tokens.first else { return nil }
         let program = String(first.split(separator: "/").last ?? "").lowercased()
         if program == "call-me-back" { return tokens.dropFirst().first == "done" ? "Calling you back" : "Setting up a call back" }
+        if startsCallBack(text) { return "Setting up a call back" }
         if let service = service(tokens) { return "Checking \(service.name)" }
         if program == "hermes" { return tokens.dropFirst().first == "send" ? "Sending you a message" : "Checking with another agent" }
         if let line = byProgram[program] { return line }

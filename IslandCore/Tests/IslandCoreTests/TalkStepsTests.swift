@@ -39,6 +39,27 @@ import Testing
         #expect(ToolLine.app(title: run, kind: "execute") == .callBack)
     }
 
+    /// The command Hermes is told to run, taken from the note itself so the note and the check can't drift apart, in the
+    /// title Hermes gives it, which it cuts at 80 characters.
+    @Test func theCallBackHermesIsToldToMakeIsKnown() throws {
+        let note = AgentPreset.hermesTalkNote
+        let command = String(note[try #require(note.range(of: "nohup hermes")).lowerBound...])
+        for run in [command, String(command.dropFirst("nohup ".count)), command.replacing("hermes", with: "~/.local/bin/hermes", maxReplacements: 1)] {
+            let title = "terminal: " + run.prefix(80)
+            #expect(ToolLine.promisesCallBack(title: title, kind: "execute"), "\(title)")
+            #expect(ToolLine.phrase(title: title, kind: "execute") == "Setting up a call back")
+            #expect(ToolLine.app(title: title, kind: "execute") == .callBack)
+        }
+    }
+
+    @Test func aHelperHermesWaitsForIsNotACallBack() {
+        for command in ["hermes -z 'summarize this page'", "hermes -z \"Explain <<'TASK' in Bash\"", "hermes cron list", "nohup hermes gateway run", "echo nohup hermes -z", "hermes send hi"] {
+            #expect(!ToolLine.promisesCallBack(title: "terminal: " + command, kind: "execute"), "\(command)")
+        }
+        #expect(ToolLine.phrase(title: "terminal: hermes -z 'summarize this page'", kind: "execute") == "Checking with another agent")
+        #expect(ToolLine.app(title: "terminal: hermes -z 'summarize this page'", kind: "execute") == .hermes)
+    }
+
     @Test func aFinishedStepReadsInThePast() {
         #expect(ToolLine.done("Checking Gmail") == "Checked Gmail")
         #expect(ToolLine.done("Running t3-run status") == "Ran t3-run status")
