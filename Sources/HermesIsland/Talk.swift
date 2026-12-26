@@ -439,9 +439,9 @@ enum TalkEnd: Equatable {
         keepModelAwake()
     }
 
-    /// The model answers slower after sitting idle. After an idle as long as the clip (up to 18 s), it still took 0.16 s at
-    /// the median and 0.29 s at the 95th percentile on an M4, inside the 0.3 s from a pause to the end of the turn.
-    private static let wakeEvery = 10.0
+    /// The model answers slower after sitting idle, by how much differs between Macs. So while you talk it never sits
+    /// much longer than the 2 s after which the engine counts it as asleep.
+    private static let wakeEvery = 2.5
 
     /// Wakes the model as you start to talk and again every `wakeEvery` seconds. Your words are read only when you pause:
     /// the closed island has no place to show them sooner.
