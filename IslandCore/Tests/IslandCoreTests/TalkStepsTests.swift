@@ -53,7 +53,7 @@ import Testing
     }
 
     @Test func aHelperHermesWaitsForIsNotACallBack() {
-        for command in ["hermes -z 'summarize this page'", "hermes cron list", "nohup hermes gateway run", "echo nohup hermes -z", "hermes send hi"] {
+        for command in ["hermes -z 'summarize this page'", "hermes -z \"Explain <<'TASK' in Bash\"", "hermes cron list", "nohup hermes gateway run", "echo nohup hermes -z", "hermes send hi"] {
             #expect(!ToolLine.promisesCallBack(title: "terminal: " + command, kind: "execute"), "\(command)")
         }
         #expect(ToolLine.phrase(title: "terminal: hermes -z 'summarize this page'", kind: "execute") == "Checking with another agent")
