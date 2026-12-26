@@ -77,6 +77,8 @@ import os
             for await status in engine.statuses {
                 engineStatus = status
                 menu.refresh()
+                // Nothing you say can be read, so the talk would wait on its first words for good.
+                if case .failed(let why) = status { talk?.end(.failed(why)) }
             }
         }
         // `HermesIsland call` runs in another process, often over SSH from the agent's Mac, and asks for a call back.
@@ -151,6 +153,8 @@ import os
     }
 
     private func startTalk(with agent: AgentConnection, opening: String? = nil) {
+        // The engine waits to be told before it loads again.
+        if case .failed = engineStatus { engine.retry() }
         let settings = preferences.current
         let talk = Talk(agent: agent, pool: agents, engine: engine, voice: Voices.provider(for: settings.liveTalk.voice),
                         input: MicTalkInput(microphone, choice: settings.microphone), speaker: SpeakerOut(), opening: opening,
