@@ -27,6 +27,10 @@ LONGEST_RING = 120
 NEXT_STEP = {0: "done", 3: "text instead", 4: "busy, try later", 5: "could not ring"}
 
 
+class NoAnswer(Exception):
+    """The island gave no answer, and why: its Mac is asleep, offline or refused the transport."""
+
+
 @dataclass
 class Island:
     app: str = APP
@@ -55,18 +59,27 @@ class Island:
     def command(self, arguments: list[str]) -> list[str]:
         if not self.transport:
             return [self.app, *arguments]
-        return [*self.transport, shlex.join([self.app, *arguments])]
+        return self.remote([self.app, *arguments])
 
-    def knows(self, usage: str) -> bool:
-        """Whether this build of the app has a command. An older build takes an unknown word for a launch."""
-        try:
-            return usage in self.run(["--help"], timeout=20).stderr
-        except (subprocess.TimeoutExpired, OSError):
-            return False
+    def remote(self, command: list[str]) -> list[str]:
+        """`command` over the transport. ssh can wait minutes for a Mac that is asleep, so it gets a limit unless the
+        transport sets its own."""
+        program, *words = self.transport
+        limits = os.path.basename(program) == "ssh" and "connecttimeout" not in " ".join(words).lower()
+        return [program, *(["-o", "ConnectTimeout=15"] if limits else []), *words, shlex.join(command)]
 
     def run(self, arguments: list[str], stdin: Optional[str] = None, timeout: float = 30) -> subprocess.CompletedProcess:
-        return subprocess.run(self.command(arguments), input=stdin or "", capture_output=True, text=True, timeout=timeout,
-                              check=False)
+        try:
+            done = subprocess.run(self.command(arguments), input=stdin or "", capture_output=True, text=True,
+                                  timeout=timeout, check=False)
+        except subprocess.TimeoutExpired:
+            raise NoAnswer(f"Hermes Island didn't finish in {timeout:.0f} seconds") from None
+        except OSError as error:
+            raise NoAnswer(str(error)) from error
+        # 255 is ssh's own failure. With output, the link dropped after the island had answered.
+        if done.returncode == 255 and self.transport and not done.stdout.strip():
+            raise NoAnswer("the Mac didn't answer over the transport: " + done.stderr.strip()[-300:])
+        return done
 
 
 def json_lines(text: str) -> list[dict]:
@@ -89,9 +102,6 @@ def call_back(island: Island, about: str, result: str, ring_seconds: object = No
         return {"status": "failed", "detail": "about and result are both needed", "exit_code": 2, "next": "fix the call"}
     if reason := island.missing():
         return {"status": "failed", "detail": reason, "exit_code": 5, "next": NEXT_STEP[5]}
-    if not island.knows("HermesIsland call "):
-        return {"status": "failed", "detail": "this Hermes Island is too old for call backs", "exit_code": 5,
-                "next": NEXT_STEP[5]}
     try:
         ring = int(float(ring_seconds)) if ring_seconds not in (None, "") else DEFAULT_RING
     except (TypeError, ValueError):
@@ -101,16 +111,12 @@ def call_back(island: Island, about: str, result: str, ring_seconds: object = No
     # The talk that follows an answer can run a few minutes, so the wait is long.
     try:
         done = island.run(arguments, stdin=result, timeout=ring + 330)
-    except subprocess.TimeoutExpired:
-        return {"status": "failed", "detail": "the call never finished", "exit_code": 5, "next": NEXT_STEP[5]}
-    except OSError as error:
+    except NoAnswer as error:
         return {"status": "failed", "detail": str(error), "exit_code": 5, "next": NEXT_STEP[5]}
     rows = json_lines(done.stdout)
     last = rows[-1] if rows else {}
     status = str(last.get("status") or "failed")
     detail = str(last.get("detail") or (done.stderr.strip()[-300:] if not rows else ""))
-    if done.returncode == 255 and island.transport and not rows:
-        detail = "the Mac didn't answer over the transport: " + detail
     code = done.returncode if done.returncode in NEXT_STEP else 5
     return {"status": status, "detail": detail, "exit_code": done.returncode, "next": NEXT_STEP[code]}
 
@@ -126,14 +132,10 @@ def status(island: Island) -> list[tuple[str, str]]:
         ("open at login", ["--login-status"]),
     ]
     for label, arguments in checks:
-        if arguments == ["agent"] and not island.knows("HermesIsland agent"):
-            rows.append((label, "unknown: this Hermes Island is too old, run `hermes island build`"))
-            continue
         try:
             done = island.run(arguments, timeout=20)
-        except (subprocess.TimeoutExpired, OSError) as error:
-            rows.append((label, f"no answer ({error})"))
-            continue
+        except NoAnswer as error:
+            return rows + [("problem", str(error))]
         out = done.stdout.strip()
         if label == "talks go to":
             agent = (json_lines(out) or [{}])[0].get("agent") or {}
@@ -150,7 +152,7 @@ def status(island: Island) -> list[tuple[str, str]]:
 
 def _running(island: Island) -> bool:
     probe = ["/usr/bin/pgrep", "-x", "HermesIsland"]
-    command = probe if not island.transport else [*island.transport, shlex.join(probe)]
+    command = island.remote(probe) if island.transport else probe
     try:
         return subprocess.run(command, capture_output=True, text=True, timeout=20, check=False).returncode == 0
     except (subprocess.TimeoutExpired, OSError):
@@ -161,10 +163,11 @@ def setup(island: Island, host: Optional[str]) -> tuple[int, str]:
     """Points the island's talks at Hermes: `hermes acp` on the island's Mac, or over ssh on `host`."""
     if reason := island.missing():
         return 1, reason
-    if not island.knows("HermesIsland agent"):
-        return 1, "This Hermes Island is too old for setup. Run `hermes island build` first."
     arguments = ["agent", "--hermes"] + (["--host", host] if host else [])
-    done = island.run(arguments, timeout=30)
+    try:
+        done = island.run(arguments, timeout=30)
+    except NoAnswer as error:
+        return 1, str(error)
     return done.returncode, (done.stdout.strip() or done.stderr.strip())
 
 
