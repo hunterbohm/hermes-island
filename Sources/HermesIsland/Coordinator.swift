@@ -77,6 +77,9 @@ import os
             for await status in engine.statuses {
                 engineStatus = status
                 menu.refresh()
+                // Nothing you say can be read, so the talk would wait on its first words for good. A call back says its
+                // result first: that needs no speech model.
+                if case .failed(let why) = status, callInTalk == nil { talk?.end(.failed(why)) }
             }
         }
         // `HermesIsland call` runs in another process, often over SSH from the agent's Mac, and asks for a call back.
@@ -151,6 +154,8 @@ import os
     }
 
     private func startTalk(with agent: AgentConnection, opening: String? = nil) {
+        // The engine waits to be told before it loads again.
+        if case .failed = engineStatus { engine.retry() }
         let settings = preferences.current
         let talk = Talk(agent: agent, pool: agents, engine: engine, voice: Voices.provider(for: settings.liveTalk.voice),
                         input: MicTalkInput(microphone, choice: settings.microphone), speaker: SpeakerOut(), opening: opening,
@@ -162,11 +167,13 @@ import os
         talk.onCard = { [unowned self] event in
             if !island.take(event) { talkCards.handle(event, agent: barAgent, under: (island.islandRect, .top)) }
         }
-        talk.onOpening = { [unowned self] said in
+        talk.onOpening = { [unowned self, weak talk] said in
             guard let id = callInTalk else { return }
             callInTalk = nil
             CallChannel.post(CallbackUpdate(id: id, status: said ? .delivered : .failed,
                                             detail: said ? nil : "\(agent.name) couldn't say the result"))
+            // Not from in here: the talk may be about to send what you said.
+            if case .failed(let why) = engineStatus { Task { talk?.end(.failed(why)) } }
         }
         talk.onEnd = { [unowned self, weak talk] reason in
             guard let talk, self.talk === talk else { return }
