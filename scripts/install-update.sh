@@ -16,6 +16,7 @@ open_bin="${HERMES_ISLAND_OPEN:-/usr/bin/open}"
 lsregister="${HERMES_ISLAND_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
 launchctl_bin="${HERMES_ISLAND_LAUNCHCTL:-launchctl}"
 settle="${HERMES_ISLAND_SETTLE:-5}"
+quit_wait="${HERMES_ISLAND_QUIT_WAIT:-30}"
 agent="dev.hermes-island.app.agent"
 binary="$dest/Contents/MacOS/HermesIsland"
 fresh="$(dirname "$dest")/.Hermes Island.new.app"
@@ -48,7 +49,7 @@ gone() { ! kill -0 "$old_pid" 2>/dev/null; }
 no_copies() { [[ -z "$(copies)" ]]; }
 launchd_runs_it() { "$launchctl_bin" print "gui/$(id -u)/$agent" 2>/dev/null | grep -qE '^[[:space:]]*pid = '; }
 
-wait_until 30 gone || { printf 'Hermes Island (pid %s) did not quit; nothing was changed.\n' "$old_pid" >&2; exit 1; }
+wait_until "$quit_wait" gone || { printf 'Hermes Island (pid %s) did not quit; nothing was changed.\n' "$old_pid" >&2; exit 1; }
 
 login=0
 if [[ -x "$binary" ]] && app --login-status | grep -qF 'launch agent: enabled'; then login=1; fi

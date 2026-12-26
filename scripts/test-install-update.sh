@@ -51,7 +51,7 @@ run() { # NAME LOGIN(0|1) [NEW_APP] [OLD_PID]
     [[ "$2" == 1 ]] && touch "$STATE/login"
     new="${3:-$case/work/unpacked/Hermes Island.app}"
     HERMES_ISLAND_OPEN="$tmp/open" HERMES_ISLAND_LSREGISTER="$tmp/lsregister" HERMES_ISLAND_LAUNCHCTL="$tmp/launchctl" \
-        HERMES_ISLAND_SETTLE=0 /bin/bash "$script" "$new" "$case/Applications/Hermes Island.app" "${4:-999999}" "$case/work" "$case/status" \
+        HERMES_ISLAND_SETTLE=0 HERMES_ISLAND_QUIT_WAIT=1 /bin/bash "$script" "$new" "$case/Applications/Hermes Island.app" "${4:-999999}" "$case/work" "$case/status" \
         > "$case/out" 2>&1
     code=$?
 }
