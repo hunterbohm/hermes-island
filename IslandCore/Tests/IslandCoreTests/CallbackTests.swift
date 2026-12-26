@@ -26,10 +26,12 @@ import Testing
         #expect(CallbackStatus(rawValue: "hung-up") == .hungUp)
     }
 
-    @Test func aRequestKeepsItsResultWithinTheLimit() {
+    @Test func aRequestKeepsItsResultWithinTheLimit() throws {
         let long = String(repeating: "x", count: CallbackRequest.longestResult + 50)
         let request = CallbackRequest(from: "Hermes", about: "the search", result: long)
         #expect(request.result.count == CallbackRequest.longestResult)
+        let back = try JSONDecoder().decode(CallbackRequest.self, from: JSONEncoder().encode(request))
+        #expect(back == request)
     }
 
     @Test func theOpeningNamesTheTaskAndStartsWithTheResult() {

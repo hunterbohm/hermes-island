@@ -468,6 +468,12 @@ import Testing
         #expect(chunker.finish().last?.hasSuffix("and") == true)
     }
 
+    @Test func theRestIsSaidAtTheEnd() {
+        var chunker = SpeechChunker()
+        #expect(chunker.feed("Four") == [])
+        #expect(chunker.finish() == ["Four"])
+    }
+
     @Test func spokenTextHasNoMarkdownOrAddresses() {
         #expect(Speech.spoken("See **this** [page](https://a.com) or https://b.com/x.") == "See this page or a link")
         #expect(Speech.caption("See **this** [page](https://a.com)") == "See this page")

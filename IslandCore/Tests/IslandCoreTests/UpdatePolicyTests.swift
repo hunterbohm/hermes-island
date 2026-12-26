@@ -71,4 +71,11 @@ import Testing
         let odd = UpdateAttempt(version: Self.new, at: Self.now.addingTimeInterval(86_400 * 30))
         #expect(UpdatePolicy.step(Self.situation(attempt: odd)) == .stage)
     }
+
+    @Test func anAttemptRoundTripsThroughJSON() throws {
+        let attempt = UpdateAttempt(version: Self.new, at: Date(timeIntervalSince1970: 1_800_000_000))
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        #expect(try decoder.decode(UpdateAttempt.self, from: encoder.encode(attempt)) == attempt)
+    }
 }
