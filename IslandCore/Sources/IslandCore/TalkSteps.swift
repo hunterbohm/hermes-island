@@ -172,6 +172,7 @@ extension ToolLine {
         guard let first = tokens.first else { return nil }
         let program = String(first.split(separator: "/").last ?? "")
         guard isWord(program) else { return nil }
+        if startsCallBack(text) { return .callBack }
         return appByProgram[program.lowercased()] ?? service(tokens)?.app
     }
 
@@ -179,8 +180,18 @@ extension ToolLine {
     public static func promisesCallBack(title: String, kind: String?) -> Bool {
         let (tool, preview) = split(title)
         guard commandTools.contains(tool.lowercased()) || kind == "execute" else { return false }
-        let tokens = commandTokens(preview)
-        return tokens.first?.split(separator: "/").last.map(String.init) == "call-me-back" && tokens.dropFirst().first == "run"
+        return startsCallBack(preview)
+    }
+
+    /// Whether a command starts a job that will ring back: `call-me-back run`, or the `hermes -z` that
+    /// `AgentPreset.hermesTalkNote` asks for. A plain `hermes -z` is a helper the agent may be waiting for, so it counts
+    /// only with the note's `nohup` or its `<<'TASK'`; titles are cut short, and both come near the start.
+    static func startsCallBack(_ text: String) -> Bool {
+        let tokens = commandTokens(text)
+        guard tokens.count > 1, let program = tokens[0].split(separator: "/").last else { return false }
+        if program == "call-me-back" { return tokens[1] == "run" }
+        guard program == "hermes", tokens[1] == "-z" || tokens[1] == "--oneshot" else { return false }
+        return text.contains("<<'TASK'") || text.split(whereSeparator: \.isWhitespace).prefix { $0 != tokens[0] }.contains("nohup")
     }
 
     private static let past: [String: String] = [
